@@ -12,7 +12,7 @@ function idb() {
   return new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
     r.onerror = () => rej(r.error);
   });
 }
@@ -25,18 +25,12 @@ async function getKey() {
       g.onsuccess = () => res(g.result || null);
       g.onerror = () => res(null);
     });
+    db.close();
   } catch (e) { KEY = null; }
   return KEY;
 }
 async function decrypt(buf, key) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
-}
-async function keyIsValid(key) {
-  try {
-    const r = await fetch(new URL('check.enc', self.registration.scope), { cache: 'no-cache' });
-    await decrypt(await r.arrayBuffer(), key);
-    return true;
-  } catch (e) { return false; }
 }
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -48,18 +42,8 @@ self.addEventListener('fetch', (e) => {
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   const rel = decodeURIComponent(url.pathname.slice(scope.pathname.length));
-  if (rel === 'app.html' && e.request.mode === 'navigate') e.respondWith(openApp(e.request));
-  else if (/^(data|pdfs)\//.test(rel)) e.respondWith(serve(url, rel));
+  if (/^(data|pdfs)\//.test(rel) && !rel.endsWith('.enc')) e.respondWith(serve(url, rel));
 });
-
-async function openApp(req) {
-  const key = await getKey();
-  if (!key || !(await keyIsValid(key))) {
-    KEY = null;
-    return Response.redirect(new URL('index.html', self.registration.scope).href, 302);
-  }
-  return fetch(req);
-}
 
 async function serve(url, rel) {
   const key = await getKey();

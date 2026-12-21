@@ -39,41 +39,60 @@
   let setup = null;
   $('f').addEventListener('submit', (e) => { e.preventDefault(); unlock(); });
   const err = (m) => { $('err').textContent = m; $('go').disabled = false; $('go').textContent = 'Unlock'; };
-  if (!('serviceWorker' in navigator) || !window.crypto || !crypto.subtle) {
+  if (!window.crypto || !crypto.subtle) {
     $('go').disabled = true;
-    $('err').textContent = 'This browser is not supported. Please open the link in Chrome, Edge, Safari or Firefox (not in private mode).';
+    $('err').textContent = 'This browser is not supported. Please open the link in Chrome, Edge, Safari or Firefox.';
     return;
   }
+  // Without a service worker (in-app browsers, blocked site data) the app decrypts in the page instead.
+  const ls = {
+    get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} },
+    del: (k) => { try { localStorage.removeItem(k); } catch (e) {} },
+  };
   const DB = 'pv-lock', STORE = 'k';
   const idb = () => new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
+    r.onerror = () => rej(r.error);
+    setTimeout(() => rej(new Error('Browser storage is not responding. Close other tabs of this site and reload.')), 8000);
   });
   const idbDo = async (mode, fn) => {
     const db = await idb();
-    return new Promise((res, rej) => { const t = db.transaction(STORE, mode); const q = fn(t.objectStore(STORE)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); });
+    return new Promise((res, rej) => {
+      const t = db.transaction(STORE, mode); const q = fn(t.objectStore(STORE));
+      t.oncomplete = () => { db.close(); res(q && q.result); };
+      t.onerror = () => { db.close(); rej(t.error); };
+    });
   };
   const decrypt = (buf, key) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
   const check = fetch('check.enc', { cache: 'no-cache' }).then((r) => r.arrayBuffer());
   const valid = async (key) => { try { await decrypt(await check, key); return true; } catch (e) { return false; } };
 
   const enter = (reg) => {
-    reg.active && reg.active.postMessage('reset');
+    reg && reg.active && reg.active.postMessage('reset');
     location.replace('app.html');
   };
+  const importRaw = (b64) => crypto.subtle.importKey('raw', Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
   setup = (async () => {
-    const reg = await navigator.serviceWorker.register('sw.js');
-    await navigator.serviceWorker.ready;
+    let reg = null;
+    try {
+      reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+    } catch (e) { reg = null; }
     if (new URLSearchParams(location.search).has('lock')) {
-      await idbDo('readwrite', (s) => s.delete('key'));
-      reg.active && reg.active.postMessage('reset');
+      if (reg) { await idbDo('readwrite', (s) => s.delete('key')).catch(() => {}); reg.active && reg.active.postMessage('reset'); }
+      ls.del('pv-lock-raw'); window.name = '';
       history.replaceState(null, '', location.pathname);
-    } else {
+    } else if (reg) {
       const saved = await idbDo('readonly', (s) => s.get('key')).catch(() => null);
       if (saved && (await valid(saved))) enter(reg);
+    } else {
+      const raw = (window.name.startsWith('pvk:') && window.name.slice(4)) || ls.get('pv-lock-raw');
+      if (raw && (await valid(await importRaw(raw).catch(() => null)))) { window.name = 'pvk:' + raw; enter(null); }
     }
-    return reg;
+    return { reg };
   })();
 
   async function unlock() {
@@ -86,8 +105,14 @@
       const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: info.iter }, base, 512);
       const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['decrypt']);
       if (!(await valid(key))) return err('Wrong password. Try again.');
-      const reg = await setup;
-      await idbDo('readwrite', (s) => s.put(key, 'key'));
+      const { reg } = await setup;
+      if (reg) {
+        await idbDo('readwrite', (s) => s.put(key, 'key'));
+      } else {
+        const raw = btoa(String.fromCharCode(...new Uint8Array(bits.slice(0, 32))));
+        ls.set('pv-lock-raw', raw);
+        window.name = 'pvk:' + raw;
+      }
       enter(reg);
     } catch (ex) {
       err('Something went wrong: ' + ex.message);
