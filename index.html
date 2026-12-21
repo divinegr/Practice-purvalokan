@@ -34,11 +34,15 @@
     <div class="err" id="err"></div>
   </form>
 <script>
-(async function () {
+(function () {
   const $ = (id) => document.getElementById(id);
+  let setup = null;
+  $('f').addEventListener('submit', (e) => { e.preventDefault(); unlock(); });
   const err = (m) => { $('err').textContent = m; $('go').disabled = false; $('go').textContent = 'Unlock'; };
   if (!('serviceWorker' in navigator) || !window.crypto || !crypto.subtle) {
-    return err('This browser is not supported. Please open the link in Chrome, Edge, Safari or Firefox (not in private mode).');
+    $('go').disabled = true;
+    $('err').textContent = 'This browser is not supported. Please open the link in Chrome, Edge, Safari or Firefox (not in private mode).';
+    return;
   }
   const DB = 'pv-lock', STORE = 'k';
   const idb = () => new Promise((res, rej) => {
@@ -54,24 +58,26 @@
   const check = fetch('check.enc', { cache: 'no-cache' }).then((r) => r.arrayBuffer());
   const valid = async (key) => { try { await decrypt(await check, key); return true; } catch (e) { return false; } };
 
-  const reg = await navigator.serviceWorker.register('sw.js');
-  await navigator.serviceWorker.ready;
-  const enter = async () => {
+  const enter = (reg) => {
     reg.active && reg.active.postMessage('reset');
     location.replace('app.html');
   };
+  setup = (async () => {
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    if (new URLSearchParams(location.search).has('lock')) {
+      await idbDo('readwrite', (s) => s.delete('key'));
+      reg.active && reg.active.postMessage('reset');
+      history.replaceState(null, '', location.pathname);
+    } else {
+      const saved = await idbDo('readonly', (s) => s.get('key')).catch(() => null);
+      if (saved && (await valid(saved))) enter(reg);
+    }
+    return reg;
+  })();
 
-  if (new URLSearchParams(location.search).has('lock')) {
-    await idbDo('readwrite', (s) => s.delete('key'));
-    reg.active && reg.active.postMessage('reset');
-    history.replaceState(null, '', location.pathname);
-  } else {
-    const saved = await idbDo('readonly', (s) => s.get('key')).catch(() => null);
-    if (saved && (await valid(saved))) return enter();
-  }
-
-  $('f').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function unlock() {
+    if (!setup) return;
     $('go').disabled = true; $('go').textContent = 'Unlocking…'; $('err').textContent = '';
     try {
       const info = await (await fetch('keyinfo.json', { cache: 'no-cache' })).json();
@@ -80,12 +86,13 @@
       const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: info.iter }, base, 512);
       const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['decrypt']);
       if (!(await valid(key))) return err('Wrong password. Try again.');
+      const reg = await setup;
       await idbDo('readwrite', (s) => s.put(key, 'key'));
-      enter();
+      enter(reg);
     } catch (ex) {
       err('Something went wrong: ' + ex.message);
     }
-  });
+  }
 })();
 </script>
 </body>
