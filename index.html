@@ -72,7 +72,7 @@
 
   const enter = (reg) => {
     reg && reg.active && reg.active.postMessage('reset');
-    location.replace('app.html');
+    location.replace('app.html?v=6dc6d886d9');
   };
   const importRaw = (b64) => crypto.subtle.importKey('raw', Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
   setup = (async () => {

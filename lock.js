@@ -8,14 +8,14 @@
     document.body.appendChild(s);
   });
   const fail = (msg) => {
-    document.getElementById('view').innerHTML = `<div class="empty"><div class="big">⚠️</div><h2>Could not open</h2><p>${msg}</p><p><a href="index.html">Back to the password page</a></p></div>`;
+    document.getElementById('view').innerHTML = `<div class="empty"><div class="big">⚠️</div><h2>Could not open</h2><p>${msg}</p><p><a href="index.html?v=6dc6d886d9">Back to the password page</a></p></div>`;
   };
 
   if (navigator.serviceWorker && navigator.serviceWorker.controller) {
     // The worker answers 401/403 when it holds no (valid) key; then fall through to in-page decryption.
     const ok = await fetch('data/library.js', { cache: 'no-store' }).then((r) => r.ok).catch(() => false);
     if (ok) {
-      try { await load('data/library.js'); await load('assets/app.js'); } catch (e) { fail(e.message); }
+      try { await load('data/library.js'); await load('assets/app.js?v=6dc6d886d9'); } catch (e) { fail(e.message); }
       return;
     }
   }
@@ -37,12 +37,12 @@
   let raw = null;
   if (window.name.startsWith('pvk:')) raw = window.name.slice(4);
   if (!raw && storageOk) raw = localStorage.getItem('pv-lock-raw');
-  if (!raw) return location.replace('index.html');
+  if (!raw) return location.replace('index.html?v=6dc6d886d9');
 
   let key;
   try {
     key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
-  } catch (e) { return location.replace('index.html'); }
+  } catch (e) { return location.replace('index.html?v=6dc6d886d9'); }
 
   const fetchPlain = async (rel) => {
     const r = await fetch(encodeURI(rel).replace(/#/g, '%23') + '.enc');
@@ -61,7 +61,7 @@
   } catch (e) {
     try { localStorage.removeItem('pv-lock-raw'); } catch (_) {}
     window.name = '';
-    return location.replace('index.html');
+    return location.replace('index.html?v=6dc6d886d9');
   }
   try {
     await Promise.all((window.PV_LIBRARY || []).map((b) => runScript(b.file)));
@@ -104,7 +104,7 @@
     }).catch((err) => { if (w) w.close(); alert('Could not open the PDF: ' + err.message); });
   }, true);
 
-  await load('assets/app.js');
+  await load('assets/app.js?v=6dc6d886d9');
   if (!storageOk) {
     const t = document.createElement('div');
     t.style.cssText = 'position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:9999;background:#d64545;color:#fff;padding:10px 14px;border-radius:10px;font:14px system-ui;max-width:92vw;text-align:center';
